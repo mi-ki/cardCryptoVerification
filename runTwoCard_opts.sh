@@ -65,20 +65,33 @@ declare -A title_map=(
     [CLOSED=1]="closed protocol"
     [FORCE_RANDOM_CUTS=1]="force random cuts"
     [FINITE_RUNTIME=1]="finite runtime"
+    [MAX_PERM_SET_SIZE]="max perm-set-size"
+    [NUM_SYM]="number symbols"
+    [N]="N"
+    [LENGTH]="length"
     )
 
-VERBOSE=0
+
+# Modes set by user
+VERBOSE=0 # Verbosity of the output of this script: loggin and some additional prints if verbosity is 1
+RAW=0     # Determines cbmc output format: 0 -> "raw" cbmc trace (no parsing), 1 -> json-ui, parsed output
+
+# Optional options set by user
 CLOSED=0
 FINITE_RUNTIME=0
 WEAK_SECURITY=-1
 FORCE_RANDOM_CUTS=0
-RAW=0
 MAX_PERM_SET_SIZE=""
+
+# Mandatory parameters
+NUM_SYM=2 #TODO: this is a "dummy" (the value is changed later to 2)
 N=""
 LENGTH=""
-UI_OPTS=''
+
 EXTRA_ARGS=()
 OPTS_ARRAY=()
+PARAMS_ARRAY=()
+
 #TODO: think about variables for parameters (still needed?)
 
 START=$(date +'%Y-%m-%d %H:%M:%S %Z')
@@ -104,12 +117,14 @@ while [[ $# -gt 0 ]]; do
         printf 'No valid card number specified. Now terminating\n'
         exit 2
       }
+      PARAMS_ARRAY+=("N,$2");
       N=$2; shift 2 ;;
     -l)
       [[ $# -ge 2 && $2 != -* && ( $# -eq 2 || $3 == -* ) ]] || {
         printf 'No valid protocol length specified. Now terminating.\n'
         exit 2
       }
+      PARAMS_ARRAY+=("LENGTH,$2");
       LENGTH=$2; shift 2 ;;
     -v|--verbose) VERBOSE=1; shift ;;
     -r|--raw) RAW=1; shift ;;
@@ -121,6 +136,12 @@ while [[ $# -gt 0 ]]; do
         exit 2
       }
       MAX_PERM_SET_SIZE=$2; OPTS_ARRAY+=("MAX_PERM_SET_SIZE,$2"); shift 2 ;;
+    --num_sym)
+      [[ $# -ge 2 && $2 != -* && ( $# -eq 2 || $3 == -* ) ]] || {
+        printf 'Invalid number of arguments for %s. Now terminating.\n' "$1"
+        exit 2
+      }
+      NUM_SYM=$2; PARAMS_ARRAY+=("NUM_SYM,$2"); shift 2 ;;
     --input_poss_security) 
       (($WEAK_SECURITY == -1)) || {
          printf 'Ambiguous security level. Now terminating.\n'
@@ -160,41 +181,60 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+UI_OPTS=''
 if (( "$RAW" == 0 )); then
     UI_OPTS='--json-ui'
 fi
 
+OPTS=''        # Options passed to cbmc
+PRINT_OPTS=''  # Options that are printed
+TITLE_OPTS=''  # Options in the plot title
 
-OPTS=''                            # Options passed to cbmc
-PRINT_OPTS=''                      # Options that are printed
-TITLE_OPTS="N = $N, L = $LENGTH"   # Options in the plot title
+# Add parameters to title for plot
+for i in "${PARAMS_ARRAY[@]}"; do
+    if [[ -v title_map[${i%%,*}] ]]; then
+        if [ "$TITLE_OPTS" != "" ]; then
+            TITLE_OPTS+=", "
+        fi
+        TITLE_OPTS+="${title_map[${i%%,*}]} = ${i#*,}" 
+    fi
+done
 
 if (( ${#OPTS_ARRAY[@]} != 0 )); then
     for i in "${OPTS_ARRAY[@]}"; do
-        prettyOpt="${i%%,*} = ${i#*,}"
-        shortOpt="${i%%,*}=${i#*,}"
+        shortOpt="${i%%,*}=${i#*,}"   
 
         if [ "$PRINT_OPTS" != "" ]; then
             PRINT_OPTS+=", "
         fi
-        OPTS+="-D ${shortOpt} "
-        PRINT_OPTS+="${i%%,*} = ${i#*,}"
+        # adds "-D <option>=<value>" to the options passed to cbmc
+        OPTS+="-D ${shortOpt} " 
+        # adds "<option> = <value> " to the printed Options            
+        PRINT_OPTS+="${i%%,*} = ${i#*,}"    
 
-        # TODO comment?
+        # Lookup for options in title_map
         if [[ -v title_map[$shortOpt] ]]; then
+            # Adds "pretty" string for options with fixed value (security level, closed, etc.)
             TITLE_OPTS+=", ${title_map[$shortOpt]}"
         else
-            prettyOpt=$(echo $prettyOpt | tr '[:upper:]' '[:lower:]'  | tr '_' ' ')
-            TITLE_OPTS+=", ${prettyOpt}" 
+            # Adds "pretty" string for options with non-fixed value (max perm-set-size)
+            if [[ -v title_map[${i%%,*}] ]]; then
+                TITLE_OPTS+=", ${title_map[${i%%,*}]} = ${i#*,}" 
+            fi
+            #prettyOpt="${i%%,*} = ${i#*,}"
+            #prettyOpt=$(echo $prettyOpt | tr '[:upper:]' '[:lower:]'  | tr '_' ' ')
+            #TITLE_OPTS+=", ${prettyOpt}" 
         fi
     done
     PRINT_OPTS="\n# Further Options: $PRINT_OPTS"
 fi
 
+
 echo "titleOPts: $TITLE_OPTS"
+echo "opts: $OPTS"
 
 
-#TODO move somewhere else?
+# Add default security level to Options for cbmc if not set
 if [[ "$WEAK_SECURITY" == -1 ]]; then
     WEAK_SECURITY=0
     OPTS+="-D WEAK_SECURITY=$WEAK_SECURITY"
@@ -607,6 +647,7 @@ if [[ "$RAW" -eq 0 ]]; then
       }
     fi
 
+    #TODO: Parser maybe with ifndef instead of args? -D options might be reusable
     ./Parser ""$SCRIPT_DIR"/"$OUTFILE"" "$LENGTH" "$N" "$NUM_SYM" "$POS_PERM" "$POS_SEQ" "$WEAK_SECURITY" "$MAX_PERM_SET_SIZE"
   
     PARSER_STATUS=$?
